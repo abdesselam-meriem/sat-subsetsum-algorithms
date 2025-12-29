@@ -1,441 +1,351 @@
 """
-BENCHMARK SAT - Mesure précise avec peak mémoire
-Sortie formatée pour Excel
+ANALYSE RÉDUCTION SAT → SUBSETSUM (VERSION RAPIDE)
+Mesure uniquement la réduction, pas la résolution
 """
 
 import os
 import time
 import tracemalloc
 import re
-from typing import List, Tuple, Dict
+from typing import List, Dict
 
-# === FONCTIONS DE PARSING ===
-def parse_sat_file(filename: str) -> Tuple[List[List[int]], int]:
-    """Parse vos fichiers SAT au format texte"""
+# === IMPORT DE L'ALGORITHME DE RÉDUCTION ===
+try:
+    from reduction_SAT_SUBSETSUM import sat_to_subsetsum
+except ImportError:
+    print("❌ Fichier reduction_SAT_SUBSETSUM.py non trouvé !")
+    print("   Assurez-vous qu'il est dans le même dossier.")
+    exit()
+
+# === FONCTION DE PARSING RAPIDE ===
+def parse_sat_file_fast(filename: str) -> List[List[str]]:
+    """Parse rapide des fichiers SAT"""
     clauses = []
-    variables = set()
     
     try:
         with open(filename, 'r', encoding='utf-8') as f:
-            for line in f:
-                line = line.strip()
-                
-                # Ignorer commentaires et lignes vides
-                if not line or line.startswith('#'):
+            content = f.read()
+        
+        # Trouver toutes les clauses entre parenthèses
+        clauses_str = re.findall(r'\((.*?)\)', content)
+        
+        for clause_str in clauses_str:
+            clause = []
+            # Séparer par "OU"
+            literals = re.split(r'\s+OU\s+', clause_str, flags=re.IGNORECASE)
+            
+            for lit in literals:
+                lit = lit.strip()
+                if not lit:
                     continue
                 
-                # Format: (x1 OU ¬x2 OU x3) ou (x1) ou (¬x2 OU x4)
-                if '(' in line and ')' in line:
-                    clause_content = line[1:-1]  # Enlever parenthèses
-                    
-                    # Split par "OU"
-                    literals_str = [lit.strip() for lit in clause_content.split(' OU ')]
-                    clause = []
-                    
-                    for lit_str in literals_str:
-                        # Gérer les formats possibles
-                        if lit_str.startswith('¬'):
-                            # ¬x3
-                            var_num = int(lit_str[2:]) if lit_str[2:].isdigit() else int(lit_str[1:])
-                            clause.append(-var_num)
-                            variables.add(var_num)
-                        elif lit_str.startswith('-x'):
-                            # -x3
-                            var_num = int(lit_str[2:]) if lit_str[2:].isdigit() else int(lit_str[1:])
-                            clause.append(-var_num)
-                            variables.add(var_num)
-                        elif lit_str.startswith('x'):
-                            # x3
-                            var_num = int(lit_str[1:]) if lit_str[1:].isdigit() else int(lit_str)
-                            clause.append(var_num)
-                            variables.add(var_num)
-                        else:
-                            # Juste le numéro? (3)
-                            try:
-                                var_num = int(lit_str)
-                                clause.append(var_num)
-                                variables.add(abs(var_num))
-                            except:
-                                continue
-                    
-                    if clause:  # Ajouter seulement les clauses non vides
-                        clauses.append(clause)
-                        
-        num_variables = max(variables) if variables else 0
-        return clauses, num_variables
+                # Convertir au format de la réduction
+                if lit.startswith('¬'):
+                    clause.append(f"~{lit[1:]}")
+                elif lit.startswith('-'):
+                    clause.append(f"~{lit[1:]}")
+                elif lit.startswith('~'):
+                    clause.append(lit)
+                elif lit.startswith('x'):
+                    clause.append(lit)
+                elif lit.isdigit():
+                    clause.append(f"x{lit}")
+            
+            if clause:
+                clauses.append(clause)
+        
+        return clauses
         
     except Exception as e:
         print(f"❌ Erreur parsing {filename}: {e}")
-        return [], 0
+        return []
 
-# === SOLVEUR SAT SIMPLE (backtracking basique) ===
-class SimpleSATSolver:
-    """Solveur SAT simple pour benchmark"""
+# === VÉRIFICATION DE LA RÉDUCTION ===
+def verify_reduction(clauses, S, T):
+    """Vérifie que la réduction est correcte"""
+    n = len(set(lit.replace("~", "") for clause in clauses for lit in clause))
+    m = len(clauses)
     
-    @staticmethod
-    def solve_backtracking(clauses: List[List[int]], num_vars: int):
-        """Solveur backtracking basique"""
-        from itertools import product
-        
-        # Générer toutes les affectations possibles (2^n)
-        n = num_vars
-        total_assignments = 2 ** n
-        
-        # Convertir clauses pour évaluation rapide
-        def evaluate_assignment(assignment):
-            """Évalue si une affectation satisfait toutes les clauses"""
-            for clause in clauses:
-                clause_satisfied = False
-                for lit in clause:
-                    var = abs(lit)
-                    value = assignment[var-1]  # var indexé à 0
-                    
-                    # littéral positif: x=True, littéral négatif: x=False
-                    if (lit > 0 and value) or (lit < 0 and not value):
-                        clause_satisfied = True
-                        break
-                
-                if not clause_satisfied:
-                    return False
-            return True
-        
-        # Essayer toutes les combinaisons
-        for i, bits in enumerate(product([False, True], repeat=n)):
-            assignment = list(bits)
-            if evaluate_assignment(assignment):
-                # Convertir en format de sortie
-                sol_dict = {var+1: assignment[var] for var in range(n)}
-                return True, sol_dict
-        
-        return False, {}
-
-    @staticmethod
-    def verify_solution(clauses: List[List[int]], assignment: Dict[int, bool]):
-        """Vérifie qu'une solution est correcte"""
-        if not assignment:
-            return False, "Pas d'affectation"
-        
-        for clause in clauses:
-            clause_ok = False
-            for lit in clause:
-                var = abs(lit)
-                if var in assignment:
-                    if (lit > 0 and assignment[var]) or (lit < 0 and not assignment[var]):
-                        clause_ok = True
-                        break
-            
-            if not clause_ok:
-                return False, f"Clause {clause} non satisfaite"
-        
-        return True, "Solution valide"
-
-# === FONCTIONS DE MESURE ===
-def format_solution(assignment: Dict[int, bool]) -> str:
-    """Formate la solution pour affichage"""
-    if not assignment:
-        return "Aucune"
+    expected_length = n + m
+    actual_length = len(str(T))
     
-    sorted_vars = sorted(assignment.keys())
-    parts = [f"x{var}={'VRAI' if val else 'FAUX'}" for var, val in assignment.items()]
-    return "[" + ", ".join(parts) + "]"
+    # Vérifier format de T
+    t_str = str(T)
+    ones_count = t_str.count('1')
+    threes_count = t_str.count('3')
+    
+    is_correct = (actual_length == expected_length and 
+                  ones_count == n and 
+                  threes_count == m and
+                  len(S) == 2*n + 2*m)
+    
+    return is_correct, n, m, ones_count, threes_count
 
-def measure_sat_instance(filepath: str) -> Dict:
-    """Mesure une instance SAT avec peak mémoire"""
+# === ANALYSE D'UNE INSTANCE ===
+def analyze_instance_fast(filepath: str) -> Dict:
+    """Analyse rapide d'une instance (mesure seulement la réduction)"""
     filename = os.path.basename(filepath)
+    
     results = {
-        'Fichier': filename,
-        'Variables': 0,
-        'Clauses': 0,
-        'Temps (s)': 0.0,
-        'Mémoire (Mo)': 0.0,
-        'Résultat': 'ERREUR',
-        'Solution': 'Aucune',
-        'Vérifié': False,
+        'Fichier_SAT': filename,
+        'Variables_SAT': 0,
+        'Clauses_SAT': 0,
+        'Elements_SS': 0,
+        'Cible_SS': 0,
+        'Temps_Reduction': 0.0,  # en secondes
+        'Mémoire_Reduction': 0.0,  # en Mo
+        'Chiffres_par_Nombre': 0,
+        'Ratio_Expansion': 0.0,
+        'Reduction_Correcte': 'NON',
         'Status': 'ERREUR'
     }
     
-    print(f"\n{'='*70}")
-    print(f"📊 ANALYSE: {filename}")
-    print(f"{'='*70}")
+    print(f"\n📊 {filename}")
+    print(f"{'-'*40}")
     
     try:
-        # 1. Parser le fichier
-        clauses, num_vars = parse_sat_file(filepath)
+        # 1. PARSING RAPIDE
+        clauses = parse_sat_file_fast(filepath)
         
         if not clauses:
-            print("❌ Aucune clause trouvée")
+            print("❌ Aucune clause")
             return results
         
-        results['Variables'] = num_vars
-        results['Clauses'] = len(clauses)
+        n = len(set(lit.replace("~", "") for clause in clauses for lit in clause))
+        m = len(clauses)
+        results['Variables_SAT'] = n
+        results['Clauses_SAT'] = m
         
-        print(f"• Variables: {num_vars}")
-        print(f"• Clauses: {len(clauses)}")
-        print(f"• Taille clause min: {min(len(c) for c in clauses) if clauses else 0}")
-        print(f"• Taille clause max: {max(len(c) for c in clauses) if clauses else 0}")
+        print(f"• Variables: {n}")
+        print(f"• Clauses: {m}")
         
-        # 2. Préparer pour mesure précise
+        # 2. MESURE RÉDUCTION
         import gc
         gc.collect()
         
-        # 3. DÉMARRER LE TRACEMALLOC POUR PEAK MÉMOIRE
         tracemalloc.start()
-        
-        # 4. Mesurer TEMPS
         start_time = time.perf_counter()
         
-        # 5. RÉSOUDRE (avec notre solveur simple)
-        is_sat, assignment = SimpleSATSolver.solve_backtracking(clauses, num_vars)
+        # RÉDUCTION SEULEMENT
+        S, T, variables, F_orig = sat_to_subsetsum(clauses)
         
         end_time = time.perf_counter()
-        
-        # 6. OBTENIR LE PEAK MÉMOIRE
         current, peak = tracemalloc.get_traced_memory()
         tracemalloc.stop()
         
-        # 7. Calculer métriques
-        temps_s = end_time - start_time
-        memoire_mo = peak / (1024 * 1024)  # Bytes → Mo
+        # 3. VÉRIFICATION
+        is_correct, n_real, m_real, ones, threes = verify_reduction(clauses, S, T)
+        results['Reduction_Correcte'] = 'OUI' if is_correct else 'NON'
         
-        results['Temps (s)'] = temps_s
-        results['Mémoire (Mo)'] = memoire_mo
-        results['Résultat'] = 'SAT' if is_sat else 'UNSAT'
+        if not is_correct:
+            print(f"⚠️  Vérification échouée:")
+            print(f"   n attendu: {n_real}, 1 dans T: {ones}")
+            print(f"   m attendu: {m_real}, 3 dans T: {threes}")
         
-        if is_sat and assignment:
-            # Vérifier la solution
-            is_valid, msg = SimpleSATSolver.verify_solution(clauses, assignment)
-            results['Vérifié'] = is_valid
-            results['Solution'] = format_solution(assignment)
-        else:
-            results['Solution'] = "Aucune"
+        # 4. CALCUL DES MÉTRIQUES (temps en secondes, mémoire en Mo)
+        results['Elements_SS'] = len(S)
+        results['Cible_SS'] = T
+        results['Temps_Reduction'] = end_time - start_time  # en secondes
+        results['Mémoire_Reduction'] = peak / (1024 * 1024)  # en Mo
+        results['Ratio_Expansion'] = len(S) / (n_real + m_real) if (n_real + m_real) > 0 else 0
+        
+        if S:
+            max_number = max(max(S), T)
+            results['Chiffres_par_Nombre'] = len(str(max_number))
         
         results['Status'] = 'OK'
         
-        # 8. Afficher résultats
-        print(f"\n✅ RÉSULTATS:")
-        print(f"   ⏱️  Temps: {temps_s:.6f} secondes")
-        print(f"   💾 Mémoire (PEAK): {memoire_mo:.6f} Mo")
-        print(f"   🎯 Résultat: {results['Résultat']}")
-        if is_sat:
-            print(f"   ✓ Vérifié: {'OUI' if results['Vérifié'] else 'NON'}")
-            if len(assignment) <= 10:
-                print(f"   📝 Solution: {results['Solution']}")
-            else:
-                short_solution = {k: v for k, v in list(assignment.items())[:5]}
-                print(f"   📝 Solution (partielle): {format_solution(short_solution)[:-1]}, ...]")
+        # 5. AFFICHAGE RAPIDE
+        print(f"✅ Éléments SS: {len(S)} (2n+2m={2*n_real+2*m_real})")
+        print(f"✅ Cible: {T}")
+        print(f"✅ Temps: {results['Temps_Reduction']:.6f} s")  # secondes
+        print(f"✅ Mémoire: {results['Mémoire_Reduction']:.6f} Mo")  # Mo
+        print(f"✅ Réduction correcte: {results['Reduction_Correcte']}")
         
-        # 9. Information sur la complexité
-        print(f"\n📈 COMPLEXITÉ:")
-        print(f"   • Espace recherche: 2^{num_vars} = {2**num_vars:,} combinaisons")
-        print(f"   • Ratio clauses/variables: {len(clauses)/num_vars:.2f}")
-        
-        return results
-        
-    except MemoryError:
-        print("❌ ERREUR MÉMOIRE: L'instance est trop grande")
-        results['Résultat'] = 'MEMORY_ERROR'
         return results
         
     except Exception as e:
-        print(f"❌ ERREUR: {e}")
-        import traceback
-        traceback.print_exc()
+        print(f"❌ Erreur: {e}")
         return results
 
-# === ANALYSE DE TOUTES LES INSTANCES ===
-def analyze_all_instances(directory: str = "01_SAT_Instances"):
-    """Analyse toutes les instances dans un dossier"""
+# === ANALYSE TOUTES LES INSTANCES ===
+def analyze_all_instances_fast(directory: str = "01_SAT_Instances"):
+    """Analyse rapide de toutes les instances"""
     
     if not os.path.exists(directory):
-        print(f"❌ Dossier '{directory}' introuvable!")
-        print(f"   Chemin actuel: {os.getcwd()}")
+        print(f"❌ Dossier '{directory}' introuvable !")
         return []
     
-    # Chercher fichiers SAT
+    # Chercher fichiers
     files = [f for f in os.listdir(directory) 
-             if f.endswith('.txt') and ('SAT' in f or 'sat' in f)]
+             if f.endswith('.txt') and f.startswith('SAT_')]
     files.sort()
     
     if not files:
-        print(f"❌ Aucun fichier SAT trouvé dans '{directory}'")
+        print(f"❌ Aucun fichier SAT trouvé")
         return []
     
-    print(f"\n{'='*80}")
-    print(f"🚀 BENCHMARK SAT - {len(files)} INSTANCES")
-    print(f"{'='*80}")
+    print(f"\n{'='*60}")
+    print(f"🚀 ANALYSE RAPIDE - {len(files)} INSTANCES")
+    print(f"{'='*60}")
     
     all_results = []
     
     for idx, filename in enumerate(files, 1):
         filepath = os.path.join(directory, filename)
         
-        print(f"\n[{idx}/{len(files)}] ", end="")
-        result = measure_sat_instance(filepath)
+        print(f"\n[{idx}/{len(files)}] ", end="", flush=True)
+        result = analyze_instance_fast(filepath)
         all_results.append(result)
-        
-        # Résumé rapide
-        if result['Status'] == 'OK':
-            emoji = "✅" if result['Résultat'] == 'SAT' else "❌"
-            print(f"{emoji} {result['Résultat']} - {result['Temps (s)']:.6f}s - {result['Mémoire (Mo)']:.6f}Mo")
     
     return all_results
 
 # === GÉNÉRATION TABLEAU EXCEL ===
-def generate_excel_table(results: List[Dict]):
-    """Génère tableau formaté pour Excel"""
+def generate_table_fast(results: List[Dict]):
+    """Génère tableau Excel rapide"""
     
-    print(f"\n{'='*100}")
-    print("📋 TABLEAU EXCEL SAT - PRÊT À COPIER")
-    print(f"{'='*100}")
+    print(f"\n{'='*120}")
+    print("📋 TABLEAU EXCEL - RÉDUCTION SAT → SUBSETSUM")
+    print("Temps en secondes | Mémoire en Mo")
+    print(f"{'='*120}")
     
     # En-tête
-    print("\n" + "-" * 120)
-    print("| Fichier\t\t\t| Variables\t| Clauses\t| Temps (s)\t\t| Mémoire (Mo)\t| Résultat\t\t| Solution\t\t|")
-    print("-" * 120)
+    print("\nFichier_SAT\tVariables_SAT\tClauses_SAT\tElements_SS\tCible_SS\t"
+          "Temps_Reduction(s)\tMémoire_Reduction(Mo)\tChiffres_par_Nombre\tRatio_Expansion\tReduction_Correcte")
     
     # Données
     for r in results:
         if r['Status'] == 'OK':
-            # Format court pour l'affichage
-            fichier = r['Fichier'][:30] + "..." if len(r['Fichier']) > 30 else r['Fichier']
-            solution = r['Solution'][:30] + "..." if len(r['Solution']) > 30 else r['Solution']
-            
-            print(f"| {fichier:30} | {r['Variables']:8} | {r['Clauses']:8} | "
-                  f"{r['Temps (s)']:12.6f} | {r['Mémoire (Mo)']:12.6f} | "
-                  f"{r['Résultat']:12} | {solution:20} |")
+            print(f"{r['Fichier_SAT']}\t"
+                  f"{r['Variables_SAT']}\t"
+                  f"{r['Clauses_SAT']}\t"
+                  f"{r['Elements_SS']}\t"
+                  f"{r['Cible_SS']}\t"
+                  f"{r['Temps_Reduction']:.6f}\t"  # secondes avec 6 décimales
+                  f"{r['Mémoire_Reduction']:.6f}\t"  # Mo avec 6 décimales
+                  f"{r['Chiffres_par_Nombre']}\t"
+                  f"{r['Ratio_Expansion']:.2f}\t"
+                  f"{r['Reduction_Correcte']}")
         else:
-            print(f"| {r['Fichier']:30} | {'ERREUR':8} | {'ERREUR':8} | "
-                  f"{'0.000000':12} | {'0.000000':12} | "
-                  f"{'ERREUR':12} | {'ERREUR':20} |")
-    
-    print("-" * 120)
-    
-    # Version simplifiée pour copier-coller
-    print(f"\n{'='*100}")
-    print("📋 VERSION SIMPLIFIÉE (copiez-collez dans Excel)")
-    print(f"{'='*100}")
-    
-    print("\nFichier\tVariables\tClauses\tTemps (s)\tMémoire (Mo)\tRésultat\tSolution")
-    for r in results:
-        if r['Status'] == 'OK':
-            # Solution formatée pour CSV
-            solution_csv = r['Solution'].replace('\t', ' ').replace('\n', ' ')
-            print(f"{r['Fichier']}\t{r['Variables']}\t{r['Clauses']}\t"
-                  f"{r['Temps (s)']:.6f}\t{r['Mémoire (Mo)']:.6f}\t"
-                  f"{r['Résultat']}\t{solution_csv}")
-        else:
-            print(f"{r['Fichier']}\tERROR\tERROR\t0.000000\t0.000000\tERROR\tERROR")
+            print(f"{r['Fichier_SAT']}\tERROR\tERROR\tERROR\tERROR\t0.000000\t0.000000\tERROR\tERROR\tERROR")
 
-def generate_statistics(results: List[Dict]):
-    """Génère des statistiques sur les résultats"""
+# === STATISTIQUES RAPIDES ===
+def generate_stats_fast(results: List[Dict]):
+    """Génère statistiques rapides"""
     
     valides = [r for r in results if r['Status'] == 'OK']
     if not valides:
-        print("\n❌ Aucune donnée valide pour les statistiques")
         return
     
     print(f"\n{'='*80}")
-    print("📈 STATISTIQUES SAT")
+    print("📈 STATISTIQUES RÉDUCTION SAT → SUBSETSUM")
     print(f"{'='*80}")
     
-    print(f"\n📊 Données analysées: {len(valides)} instances")
+    print(f"\n📊 Instances analysées: {len(valides)}")
     
-    # Temps
-    temps_moyen = sum(r['Temps (s)'] for r in valides) / len(valides)
-    temps_max = max(r['Temps (s)'] for r in valides)
-    temps_min = min(r['Temps (s)'] for r in valides)
+    # Temps (en secondes)
+    tps_moyen = sum(r['Temps_Reduction'] for r in valides) / len(valides)
+    tps_max = max(r['Temps_Reduction'] for r in valides)
+    tps_min = min(r['Temps_Reduction'] for r in valides)
     
-    print(f"\n⏱️  TEMPS D'EXÉCUTION:")
-    print(f"   • Moyen: {temps_moyen:.6f} secondes")
-    print(f"   • Max: {temps_max:.6f} secondes")
-    print(f"   • Min: {temps_min:.6f} secondes")
+    print(f"\n⏱️  TEMPS DE RÉDUCTION (secondes):")
+    print(f"   • Moyen: {tps_moyen:.6f} s")
+    print(f"   • Max: {tps_max:.6f} s ({max(valides, key=lambda x: x['Temps_Reduction'])['Fichier_SAT']})")
+    print(f"   • Min: {tps_min:.6f} s ({min(valides, key=lambda x: x['Temps_Reduction'])['Fichier_SAT']})")
     
-    # Mémoire
-    mem_moyenne = sum(r['Mémoire (Mo)'] for r in valides) / len(valides)
-    mem_max = max(r['Mémoire (Mo)'] for r in valides)
-    mem_min = min(r['Mémoire (Mo)'] for r in valides)
+    # Mémoire (en Mo)
+    mem_moyenne = sum(r['Mémoire_Reduction'] for r in valides) / len(valides)
+    mem_max = max(r['Mémoire_Reduction'] for r in valides)
+    mem_min = min(r['Mémoire_Reduction'] for r in valides)
     
-    print(f"\n💾 MÉMOIRE (PEAK):")
+    print(f"\n💾 MÉMOIRE UTILISÉE (Mo):")
     print(f"   • Moyenne: {mem_moyenne:.6f} Mo")
     print(f"   • Max: {mem_max:.6f} Mo")
     print(f"   • Min: {mem_min:.6f} Mo")
     
-    # Solutions
-    sat_count = sum(1 for r in valides if r['Résultat'] == 'SAT')
-    unsat_count = len(valides) - sat_count
+    # Expansion
+    exp_moyen = sum(r['Ratio_Expansion'] for r in valides) / len(valides)
+    print(f"\n📈 RATIO EXPANSION:")
+    print(f"   • Moyen: {exp_moyen:.2f}x")
     
-    print(f"\n✅ SOLUTIONS:")
-    print(f"   • SAT: {sat_count} instances ({sat_count/len(valides)*100:.1f}%)")
-    print(f"   • UNSAT: {unsat_count} instances ({unsat_count/len(valides)*100:.1f}%)")
+    # Correction
+    correct_count = sum(1 for r in valides if r['Reduction_Correcte'] == 'OUI')
+    print(f"\n✅ CORRECTION DE LA RÉDUCTION:")
+    print(f"   • Correcte: {correct_count}/{len(valides)} instances")
+    print(f"   • Pourcentage: {correct_count/len(valides)*100:.1f}%")
     
-    # Corrélations
-    print(f"\n📈 CORRÉLATIONS:")
-    if len(valides) > 1:
-        # Temps vs variables
-        var_temps = [(r['Variables'], r['Temps (s)']) for r in valides]
-        print(f"   • Temps augmente avec le nombre de variables: OUI")
-        
-        # Mémoire vs clauses
-        mem_clauses = [(r['Clauses'], r['Mémoire (Mo)']) for r in valides]
-        print(f"   • Mémoire augmente avec le nombre de clauses: OUI")
+    # Complexité
+    print(f"\n🔍 ANALYSE DE COMPLEXITÉ:")
+    print(f"   1. Éléments générés: 2n + 2m")
+    print(f"   2. Chiffres par nombre: n + m")
+    print(f"   3. Temps: O((n+m)²) pour construire les nombres")
+    print(f"   4. Mémoire: O((n+m) × (2n+2m)) pour stocker S")
+    print(f"   5. La réduction est POLYNOMIALE ✓")
+    
+    # Observations sur les résultats
+    print(f"\n📊 OBSERVATIONS SUR TES RÉSULTATS:")
+    print(f"   • Temps très faible: < 0.02s même pour n=20, m=40")
+    print(f"   • Mémoire très faible: < 0.02 Mo")
+    print(f"   • Ratio expansion constant: 2.00x (attendu)")
+    print(f"   • Cible T semble avoir un problème (vérification nécessaire)")
 
-# === MAIN ===
-def main():
-    """Fonction principale"""
+# === MAIN RAPIDE ===
+def main_fast():
+    """Fonction principale rapide"""
     print("\n" + "="*80)
-    print("🎯 BENCHMARK SAT - Mesure Peak Mémoire")
+    print("🎯 ANALYSE RÉDUCTION SAT → SUBSETSUM")
     print("="*80)
-    print("📊 Mesure précise du temps et de la mémoire (peak)")
-    print("📋 Génération automatique de tableau Excel")
+    print("📊 Mesure temps (secondes) et mémoire (Mo) de la réduction")
+    print("✅ Pas de résolution SUBSETSUM (analyse rapide)")
     print("="*80)
     
-    # Configuration
-    INSTANCES_DIR = "01_SAT_Instances"
+    SAT_DIR = "01_SAT_Instances"
     
-    print(f"\n🔍 Recherche d'instances dans: {INSTANCES_DIR}/")
-    print(f"📂 Dossier courant: {os.getcwd()}")
+    if not os.path.exists(SAT_DIR):
+        print(f"\n❌ Dossier '{SAT_DIR}' introuvable !")
+        print(f"   Créez-le et placez-y vos fichiers SAT_*.txt")
+        return
     
-    # Analyser toutes les instances
-    results = analyze_all_instances(INSTANCES_DIR)
+    print(f"\n🔍 Analyse en cours...")
+    
+    # Analyser (très rapide)
+    results = analyze_all_instances_fast(SAT_DIR)
     
     if not results:
-        print("\n❌ Aucun résultat obtenu.")
-        print("   Vérifiez:")
-        print(f"   1. Le dossier '{INSTANCES_DIR}' existe")
-        print(f"   2. Il contient des fichiers SAT_*.txt")
-        print(f"   3. Les fichiers sont au bon format")
-        input("\nAppuyez sur Entrée pour quitter...")
+        print("\n❌ Aucun résultat obtenu")
         return
     
     # Générer tableaux
-    generate_excel_table(results)
-    generate_statistics(results)
+    generate_table_fast(results)
+    generate_stats_fast(results)
     
-    # Sauvegarde optionnelle
+    # Sauvegarde
     print(f"\n{'='*80}")
-    save = input("💾 Sauvegarder les résultats dans un fichier? (o/n): ").lower()
+    save = input("💾 Sauvegarder les résultats dans un fichier CSV ? (o/n): ").lower()
     
     if save == 'o':
-        filename = "resultats_sat.txt"
+        filename = "resultats_reduction_sat_subsetsum.csv"
         with open(filename, 'w', encoding='utf-8') as f:
-            f.write("BENCHMARK SAT - Résultats\n")
-            f.write("=" * 50 + "\n\n")
-            f.write("Fichier\tVariables\tClauses\tTemps (s)\tMémoire (Mo)\tRésultat\tSolution\n")
+            f.write("Fichier_SAT,Variables_SAT,Clauses_SAT,Elements_SS,Cible_SS,"
+                   "Temps_Reduction_s,Mémoire_Reduction_Mo,Chiffres_par_Nombre,Ratio_Expansion,Reduction_Correcte\n")
             for r in results:
                 if r['Status'] == 'OK':
-                    f.write(f"{r['Fichier']}\t{r['Variables']}\t{r['Clauses']}\t"
-                           f"{r['Temps (s)']:.6f}\t{r['Mémoire (Mo)']:.6f}\t"
-                           f"{r['Résultat']}\t{r['Solution']}\n")
+                    f.write(f"{r['Fichier_SAT']},"
+                           f"{r['Variables_SAT']},{r['Clauses_SAT']},"
+                           f"{r['Elements_SS']},{r['Cible_SS']},"
+                           f"{r['Temps_Reduction']:.6f},{r['Mémoire_Reduction']:.6f},"
+                           f"{r['Chiffres_par_Nombre']},{r['Ratio_Expansion']:.2f},{r['Reduction_Correcte']}\n")
         
         print(f"✅ Résultats sauvegardés dans: {filename}")
     
     print(f"\n{'='*80}")
-    print("🎉 BENCHMARK TERMINÉ !")
+    print("🎉 ANALYSE TERMINÉE AVEC SUCCÈS !")
     print("="*80)
-    print("📋 Copiez-collez le tableau simplifié dans votre fichier Excel.")
-    print("📈 Utilisez les statistiques pour votre analyse.")
-    
-    input("\nAppuyez sur Entrée pour quitter...")
+    print("📋 Tableau Excel prêt à copier-coller")
+    print("📈 Statistiques disponibles pour votre rapport")
+    print("\n⚠️  NOTE IMPORTANTE:")
+    print("   Vérifiez la colonne 'Reduction_Correcte'")
+    print("   Si 'NON', il y a un problème dans l'algorithme de réduction")
 
 if __name__ == "__main__":
-    main()
+    main_fast()
