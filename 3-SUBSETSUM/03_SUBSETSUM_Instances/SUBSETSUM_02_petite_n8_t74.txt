@@ -1,0 +1,12 @@
+# Cible : 74
+# Nombre d'éléments : 8
+# Nombres :
+98
+37
+74
+78
+7
+13
+42
+58
+# Somme totale : 407

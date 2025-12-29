@@ -1,0 +1,14 @@
+# Cible : 88
+# Nombre d'éléments : 10
+# Nombres :
+88
+73
+63
+75
+17
+99
+47
+58
+30
+88
+# Somme totale : 638

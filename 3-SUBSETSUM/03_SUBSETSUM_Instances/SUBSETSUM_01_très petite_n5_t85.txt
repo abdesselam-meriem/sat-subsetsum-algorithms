@@ -1,0 +1,9 @@
+# Cible : 85
+# Nombre d'éléments : 5
+# Nombres :
+44
+15
+15
+36
+5
+# Somme totale : 115

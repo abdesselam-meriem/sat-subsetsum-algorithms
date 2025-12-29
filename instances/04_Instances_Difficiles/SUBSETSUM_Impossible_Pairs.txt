@@ -1,0 +1,12 @@
+# Cible : 33
+# Nombre d'éléments : 8
+# Nombres :
+2
+4
+6
+8
+10
+12
+14
+16
+# Somme totale : 72

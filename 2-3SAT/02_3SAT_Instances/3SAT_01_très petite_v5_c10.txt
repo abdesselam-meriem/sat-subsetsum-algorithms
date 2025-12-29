@@ -1,0 +1,12 @@
+# Instance SAT/3-SAT - 10 clauses
+(x3 OU ¬x4 OU x5)
+(x4 OU x1 OU x5)
+(x5 OU ¬x2 OU ¬x4)
+(x2 OU ¬x4 OU ¬x1)
+(x5 OU ¬x1 OU ¬x3)
+(¬x2 OU ¬x4 OU ¬x3)
+(¬x5 OU ¬x4 OU x1)
+(¬x1 OU ¬x3 OU ¬x5)
+(¬x4 OU ¬x1 OU x2)
+(x3 OU ¬x1 OU x4)
+# Fin de l'instance

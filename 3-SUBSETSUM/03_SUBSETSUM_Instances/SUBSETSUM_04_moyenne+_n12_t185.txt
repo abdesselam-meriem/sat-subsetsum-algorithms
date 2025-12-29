@@ -1,0 +1,16 @@
+# Cible : 185
+# Nombre d'éléments : 12
+# Nombres :
+19
+37
+5
+95
+7
+2
+33
+19
+10
+2
+67
+74
+# Somme totale : 370

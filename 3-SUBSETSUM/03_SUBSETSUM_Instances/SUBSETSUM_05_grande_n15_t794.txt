@@ -1,0 +1,19 @@
+# Cible : 794
+# Nombre d'éléments : 15
+# Nombres :
+93
+76
+72
+46
+37
+67
+89
+34
+55
+67
+63
+20
+51
+61
+9
+# Somme totale : 840
