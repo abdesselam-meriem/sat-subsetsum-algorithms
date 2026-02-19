@@ -47,9 +47,3 @@ Project for U.S.T.H.B Master Informatique Visuelle 2025-2026
 Group of 6 students
 
 - Abdesselam Meriem
-- @almadounasyasmine0
-- @FatimaGuebli
-
-## 📅 Deadline
-
-Due: January 2, 2025
